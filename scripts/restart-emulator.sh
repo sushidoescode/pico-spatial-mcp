@@ -16,6 +16,8 @@ ADB_TIMEOUT_SEC="${PICO_EMU_ADB_TIMEOUT_SEC:-10}"
 export ANDROID_AVD_HOME=~/.pico/avd
 export ANDROID_SDK_ROOT="$EMU_ROOT/system-images"
 export ANDROID_HOME="$ANDROID_SDK_ROOT"
+# Crash upload off by default (the emulator honours this variable); an explicit value wins.
+export ANDROID_EMU_ENABLE_CRASH_REPORTING="${ANDROID_EMU_ENABLE_CRASH_REPORTING:-0}"
 
 CAMERA_BACK="${PICO_EMU_CAMERA_BACK:-}"
 if [[ ! "$WAIT_TIMEOUT_SEC" =~ ^[1-9][0-9]*$ || ! "$ADB_TIMEOUT_SEC" =~ ^[1-9][0-9]*$ ]]; then

@@ -9,10 +9,10 @@ this once, then start from the pointers at the bottom.
 - **`src/`** — one TypeScript module per concern (emulator control, bundle/gradle compilation,
   codegen per SDK subsystem, the trust ledger, the doors facade, …). Every module exports a
   `registerXTools(server)` function; `src/index.ts` imports and calls each one to build the full
-  MCP tool surface (255 tools on macOS (installed-tarball runtime-measured) versus a source-derived 252 on Linux and Windows from the three-tool host-GUI registration delta because no native Linux or Windows `tools/list`
+  MCP tool surface (257 tools on macOS (installed-tarball runtime-measured) versus a source-derived 254 on Linux and Windows from the three-tool host-GUI registration delta because no native Linux or Windows `tools/list`
   measurement has run). `src/doors.ts` is the intent-level facade described in the
   README's vocabulary primer.
-- **`test/*.mjs`** — the deterministic gate battery, 56 gate invocations (55 `test:` suites plus `smoke`):
+- **`test/*.mjs`** — the deterministic gate battery, 57 gate invocations (56 `test:` suites plus `smoke`):
   `test:lint`, `test:ledger`, `test:doors`, `test:vault`, `test:occupancy`, `test:affordance`,
   `test:eye`, `test:worldenv`, `test:conformance`, …. All of it runs headless, no emulator boot required. It's mirrored 1:1 in
   `.github/workflows/gates.yml`, which is what actually gates `main` — if a suite isn't in that

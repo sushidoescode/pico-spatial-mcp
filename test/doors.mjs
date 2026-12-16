@@ -1204,5 +1204,36 @@ else fail(`the mutable /tmp capture path is still written: /tmp/pico-render/veri
 await verifyClient.close();
 fs.rmSync(verifyTmp, { recursive: true, force: true });
 
+// ── New 6.3.1 doors extensions: pico_emulator hand/environment + pico_look aim/tap forwarding ──
+{
+  const rawCalls = [];
+  const fwdServer = new McpServer({ name: "doors-631-fwd", version: "0.0.0" });
+  doorsModule.registerDoorTools(fwdServer, {
+    callRaw: async (name, args) => {
+      rawCalls.push({ name, args });
+      return { content: [{ type: "text", text: JSON.stringify({ raw: name, args }) }] };
+    },
+  });
+  const [fcT, fsT] = InMemoryTransport.createLinkedPair();
+  await fwdServer.connect(fsT);
+  const fc = new Client({ name: "doors-631-fwd-client", version: "0.0.0" });
+  await fc.connect(fcT);
+  try {
+    const hOut = JSON.parse((await fc.callTool({ name: "pico_emulator", arguments: { action: "hand", handArgs: { action: "status" } } })).content[0].text);
+    const eOut = JSON.parse((await fc.callTool({ name: "pico_emulator", arguments: { action: "environment", envArgs: { action: "restore" } } })).content[0].text);
+    await fc.callTool({ name: "pico_look", arguments: { serial: "emulator-5554" } });
+    await fc.callTool({ name: "pico_look", arguments: { lane: "testserver", gesture: "tap", at: { x: 0.5, y: 0.4 } } });
+    if (hOut.raw === "emulator_hands" && hOut.args?.action === "status"
+        && eOut.raw === "emulator_custom_environment" && eOut.args?.action === "restore"
+        && rawCalls[2]?.name === "capture_canonical" && rawCalls[2]?.args?.serial === "emulator-5554"
+        && rawCalls[3]?.name === "emulator_look" && rawCalls[3]?.args?.lane === "testserver" && rawCalls[3]?.args?.gesture === "tap")
+      ok("pico_emulator hand/environment and pico_look look-args forwarding preserve canonical default + forward 6.3.1 lanes");
+    else
+      fail(`6.3.1 door forwarding mismatch: ${JSON.stringify({ hOut, eOut, rawCalls }).slice(0, 400)}`);
+  } finally {
+    await fc.close();
+  }
+}
+
 console.log(`\nDoors test done. Failures: ${failures}`);
 process.exit(failures ? 1 : 0);

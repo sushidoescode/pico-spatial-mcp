@@ -53,7 +53,7 @@ compatibility, hidden-alias longevity, perf provisioning, emulator/device/Window
 visual evidence.
 <!-- pico-mcp-managed-cli-policy:end -->
 
-## The capability map (a core sampler of the full surface: 255 tools on macOS (installed-tarball runtime-measured) versus a source-derived 252 on Linux and Windows from the three-tool host-GUI registration delta)
+## The capability map (a core sampler of the full surface: 257 tools on macOS (installed-tarball runtime-measured) versus a source-derived 254 on Linux and Windows from the three-tool host-GUI registration delta)
 
 > **Reference implementations.** The skeleton builds on Spatial SDK **6.0.0**; the local
 > agent-vault is **0.13.3**, with near-zero public-API drift per

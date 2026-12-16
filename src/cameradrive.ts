@@ -33,7 +33,8 @@ import {
  *    to current facing). A 2026-08-31 locked-console probe measured an exact-bound W move and
  *    byte-exact S inverse without host focus; rendered effect still requires settled LOOK.
  *  - ROTATION: only a RIGHT-button mouse drag on the GL surface rotates (same lane as
- *    emulator_look). gRPC sendMouse does NOT rotate; xr_head_* InputEvents do NOT move the
+ *    emulator_look). This module still rotates via CGEvents (not yet migrated); on 6.2.1 gRPC sendMouse
+ *    opcodes 7/8/9 rotate too (emulator_look lane:'grpc', 2026-12-05); xr_head_* InputEvents do NOT move the
  *    view. So rotation posts CGEvents (macOS + Accessibility); translation is plain gRPC.
  *  - SETTLE: every motion glides after input stops. Both prior sessions produced false
  *    "input doesn't work" verdicts by capturing once, too early, and reading byte-identical

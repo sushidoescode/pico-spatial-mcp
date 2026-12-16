@@ -66,8 +66,8 @@ const SETUP_REQUIRED_NOTE = "The resolved CLI package is runnable, but this util
 const KNOWLEDGE_DATA_UNAVAILABLE_PATTERN = /^Knowledge graph not available \(([\s\S]*)\)\.\s+(Run `pico-cli setup(?: --project [^`]*)?` to initialize\.)$/;
 const KNOWLEDGE_GENERATION_TOKEN_ENV = "PICO_MCP_KNOWLEDGE_GENERATION_TOKEN";
 const KNOWLEDGE_GENERATION_TOKEN_PATTERN = /^[1-9]\d*-[a-f0-9]{48}$/;
-const PROCESS_SCAN_TIMEOUT_MS = 250;
-const PROCESS_SCAN_MAX_OUTPUT_BYTES = 4 * 1_024 * 1_024;
+const PROCESS_SCAN_TIMEOUT_MS = 1_000;
+const PROCESS_SCAN_MAX_OUTPUT_BYTES = 16 * 1_024 * 1_024;
 const PROCESS_SCAN_MAX_MATCHES = 256;
 const NATURAL_RETIREMENT_GRACE_MS = 100;
 
@@ -490,9 +490,25 @@ async function productionPosixProcessTable(request: KnowledgeProcessScanRequest)
   if (!psPath) return { available: false, records: [], reason: "no bounded POSIX ps executable was available" };
   const budgetMs = Math.min(PROCESS_SCAN_TIMEOUT_MS, remainingMs(request.deadlineMs));
   if (budgetMs <= 0) return { available: false, records: [], reason: "generation process scan deadline was exhausted" };
+
+  let psArgs = ["eww", "-A", "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "command="];
+  let singlePid = false;
+  if (request.purpose === "capture-root" && request.rootPid !== null && Number.isSafeInteger(request.rootPid) && request.rootPid > 1) {
+    psArgs = ["-p", String(request.rootPid), "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "command="];
+    singlePid = true;
+  } else if (
+    request.purpose === "validate-signal"
+    && request.expectedIdentity
+    && Number.isSafeInteger(request.expectedIdentity.pid)
+    && request.expectedIdentity.pid > 1
+  ) {
+    psArgs = ["eww", "-p", String(request.expectedIdentity.pid), "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "command="];
+    singlePid = true;
+  }
+
   let result: Awaited<ReturnType<typeof runPicoCliCommand>>;
   try {
-    result = await runPicoCliCommand(psPath, ["eww", "-A", "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "command="], {
+    result = await runPicoCliCommand(psPath, psArgs, {
       timeoutMs: budgetMs,
       killGraceMs: Math.min(25, budgetMs),
       maxOutputBytes: PROCESS_SCAN_MAX_OUTPUT_BYTES,
@@ -500,6 +516,17 @@ async function productionPosixProcessTable(request: KnowledgeProcessScanRequest)
     });
   } catch (error) {
     return { available: false, records: [], reason: `bounded POSIX process scan failed: ${errorMessage(error)}` };
+  }
+  if (
+    singlePid
+    && !result.spawnError
+    && !result.timedOut
+    && !result.outputTruncated
+    && result.code === 1
+    && result.stdout.trim() === ""
+    && result.stderr.trim() === ""
+  ) {
+    return { available: true, records: [] };
   }
   if (result.spawnError || result.timedOut || result.outputTruncated || result.code !== 0) {
     return { available: false, records: [], reason: "bounded POSIX process scan did not complete" };
@@ -819,6 +846,7 @@ async function terminatePosixGeneration(
   const term = await signalGeneration(session, scan, "SIGTERM", deadlineMs);
   if (!term.settled) return { confirmed: false, overlapPossible: true, reason: term.reason };
   const gracefulDeadline = Math.min(deadlineMs, Date.now() + Math.min(NATURAL_RETIREMENT_GRACE_MS, Math.ceil(remainingMs(deadlineMs) / 2)));
+  let scannedAfterTerm = false;
   while (remainingMs(gracefulDeadline) > 0) {
     await delay(Math.min(20, remainingMs(gracefulDeadline)));
     scan = await scanPosixGeneration(session, deadlineMs, "observe-retirement");
@@ -826,13 +854,17 @@ async function terminatePosixGeneration(
     if (!scan.available) {
       return { confirmed: false, overlapPossible: true, reason: scan.reason };
     }
+    scannedAfterTerm = true;
     if (scan.processes.length === 0) return { confirmed: true, overlapPossible: false };
   }
 
-  scan = await scanPosixGeneration(session, deadlineMs, "observe-retirement");
-  rememberOwnedProcesses(session, scan);
-  if (!scan.available) {
-    return { confirmed: false, overlapPossible: true, reason: scan.reason };
+  if (!scannedAfterTerm) {
+    scan = await scanPosixGeneration(session, deadlineMs, "observe-retirement");
+    rememberOwnedProcesses(session, scan);
+    if (!scan.available) {
+      return { confirmed: false, overlapPossible: true, reason: scan.reason };
+    }
+    if (scan.processes.length === 0) return { confirmed: true, overlapPossible: false };
   }
   const kill = await signalGeneration(session, scan, "SIGKILL", deadlineMs);
   if (!kill.settled) return { confirmed: false, overlapPossible: true, reason: kill.reason };

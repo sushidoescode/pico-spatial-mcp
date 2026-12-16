@@ -116,8 +116,8 @@ if (publishIdx > -1) {
 }
 
 // [M3] Anchors: a count alone cannot see a rename, and a floor cannot see a whole lane vanishing.
-const EXPECTED_TOOLS = 255; // + run_in_app_locomotion_route; macOS has the three-tool host-GUI delta
-const EXPECTED_OTHER_HOST_TOOLS = 252;
+const EXPECTED_TOOLS = 257; // + emulator_hands, emulator_custom_environment; macOS has the three-tool host-GUI delta
+const EXPECTED_OTHER_HOST_TOOLS = 254;
 // macOS exposes four host-GUI tools; other hosts intentionally expose one explanatory gui_capture
 // stub. Assert the exact platform surface instead of hiding this documented delta in a tolerance.
 const EXPECTED_PLATFORM_TOOLS = process.platform === "darwin" ? EXPECTED_TOOLS : EXPECTED_OTHER_HOST_TOOLS;
@@ -133,6 +133,7 @@ const REQUIRED_TOOLS = [
   "verify_gradle_config", "build_matrix_report",
   "generate_subwindow_kotlin", "generate_spatial_gestures_kotlin",
   "knowledge_api", "generate_ecs_system_kotlin", "generate_attachment_panel_kotlin", "generate_container_app_kotlin", "generate_skeletal_animation_kotlin", "generate_event_subscription_kotlin", "generate_bundle_lease_kotlin",
+  "emulator_hands", "emulator_custom_environment",
 ];
 // [M2] Briefs the brief lane depends on; directory existence is not content.
 const BRIEF_CANARIES = ["gallery.json", "knockdown.json"];

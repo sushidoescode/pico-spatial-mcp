@@ -5,6 +5,7 @@ import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { PICO_COMMANDS, type PicoCommand } from "./emulatorpointer.js";
 import { fail, image, ok, okJson } from "./util.js";
 import { emulatorLibDir, pickVersion, resolveToolsRoot } from "./toolchain.js";
 import { readDiscovery, type EmulatorDiscoveryRecord } from "./emulator.js";
@@ -334,7 +335,7 @@ export function registerGrpcTools(server: McpServer) {
     "xr_screenshot",
     {
       description:
-        "Capture a LIVE screenshot of emulator display 0 via gRPC streamScreenshot (works headless; the unary getScreenshot is CACHED on this build so we stream one frame). This is the same guest-display class as adb screencap: measured runs often produced stable forward pixels, but immersive-route behavior varied. LOOK at the result; a black/absent app view is inconclusive until checked through an alternate host-window path. Pair with inspect_bundle + runtime logs for structural checks.",
+        "Capture a LIVE screenshot of emulator display 0 via gRPC streamScreenshot (works headless; the unary getScreenshot is CACHED on this build so we stream one frame). On PICO emulator 6.2.1 this returns ALL-BLACK frames (the host logs 'Readback snipping is not supported for Vulkan ColorBuffers'; checked 2026-12-05) — use adb screencap (capture_frame / pico_look) there. This is the same guest-display class as adb screencap: measured runs often produced stable forward pixels, but immersive-route behavior varied. LOOK at the result; a black/absent app view is inconclusive until checked through an alternate host-window path. Pair with inspect_bundle + runtime logs for structural checks.",
       inputSchema: { toolsVersion: versionParam },
     },
     async ({ toolsVersion }) => {
@@ -394,9 +395,14 @@ export function registerGrpcTools(server: McpServer) {
       const methods = "error" in p ? [] : Object.keys((p.pkgDef["android.emulation.control.EmulatorController"] as any) ?? {});
       return okJson({
         works: {
-          screenshots: "streamScreenshot (live); display 0 = home env + 2D panels only",
+          screenshots: "streamScreenshot (live) — but ALL-BLACK on PICO 6.2.1 (Vulkan readback unsupported); adb screencap is the working route there",
           sensors: "setSensor / setPhysicalModel (accelerometer/gyro/etc.)",
-          keys_touch: "sendKey / sendTouch / sendMouse (drive 2D UI and keyboard-mapped controller buttons). CORRECTION 2026-08-31: a locked-console W/S round trip established focus independence for the exact-bound gRPC key lane; A/D/Q/E share that endpoint-bound lane, while each rendered effect still requires a settled LOOK. Rotation needs acknowledged qemu focus plus the right-drag CGEvent lane (sendMouse does NOT rotate). See capture_orbit / capture_multiview.",
+          keys_touch: "sendKey / sendTouch / sendMouse (drive 2D UI and keyboard-mapped controller buttons). CORRECTION 2026-08-31: a locked-console W/S round trip established focus independence for the exact-bound gRPC key lane; A/D/Q/E share that endpoint-bound lane, while each rendered effect still requires a settled LOOK.",
+          pointer_grpc: "CORRECTION 2026-12-05 (PICO 6.2.1, frames LOOKed at): sendMouse `buttons` is a PICO OPCODE routed into the emulator window, not a bitmask — 7/8/9 right drag turns the camera, 4/5/6 middle pans, 0 hovers, 1/3 press/release gaze-pinches (opened a launcher app and selected SpatialUI panel items). Whether the earlier 0.13.1 'sendMouse does NOT rotate' result came from sending a bitmask (2 = left move as an opcode) is untested. Use emulator_look (lane:'grpc', gesture:'drag'|'tap'). Needs the windowed emulator.",
+          camera_home: "xr_send_key picoCommand:'PicoResetCamera' (or emulator_look reset:true) restores the boot camera pose exactly — pixel-identical frames after walk+pan+tilt on 6.2.1 & 6.3.1.",
+          hands_and_pointer_631: "On PICO 6.3.1 (Test Server TCP 20178, emulator_hands / emulator_look lane:'testserver'), inject_hand_sequence / inject_hand_trajectory drive synthetic 26-joint OpenXR hands + gaze, and inject_guest_tap (source:'eye_hand', holdMs>=250) reliably clicks SpatialUI buttons — whereas 5 Dec gRPC sendMouse tapSteps (buttons 0/1/3) did NOT fire UI_BUTTON on 6.3.1 and osascript is Accessibility-gated (-1728). Keep lane:'grpc' for camera orbit/pan (buttons 7/8/9, 4/5/6) + PicoResetCamera.",
+          controller: "xr_send_key picoCommand:'PicoChangeToRightController' then emulator_look gesture:'tap' fires the trigger at the aimed point (6.2.1). Sticky: no gRPC way back to eye mode; a relaunch resets it.",
+          video: "emulator_console 'screenrecord start --time-limit N --fps N <ABSOLUTE host path>.mp4' records the composited XR view host-side (H.264, 2160x2158 on 6.2.1).",
           xr_options: "setXrOptions / getXrOptions (passthrough coefficient, environment)",
           recenter: "xr_command RECENTER (accepted; effect unverified)",
         },
@@ -410,7 +416,7 @@ export function registerGrpcTools(server: McpServer) {
           menu_clicks: "the mouse bridge (setup_mouse_bridge) delivers real clicks on the in-world GameMenu; broadcast DEBUG_CMD drives interactions headlessly",
         },
         recommendation:
-          "For automated scene/app verification, use capture_orbit / capture_multiview to LOOK from several angles (walks via gRPC sendKey, look via right-drag), with capture_frame as the no-move capture. A single forward view cannot verify a 3D layout. Direct head-pose injection remains unavailable, but the free-cam walk makes multi-angle capture fully scriptable.",
+          "For automated scene/app verification on 6.2.1, emulator_look lane:'grpc' with reset:true gives repeatable views (exact home pose, then a right-drag yaw); capture_orbit / capture_multiview still use the CGEvent look lane. capture_frame is the no-move capture. A single forward view cannot verify a 3D layout. Direct head-pose injection remains unavailable.",
         rpcMethodCount: methods.length,
       });
     },
@@ -460,17 +466,25 @@ export function registerGrpcTools(server: McpServer) {
     "xr_send_key",
     {
       description:
-        "EXPERIMENTAL: Send a keyboard event via gRPC sendKey. On the PICO emulator, keys map to XR controller buttons per ~/.pico/avd/<AVD>.avd/controller_settings.ini (e.g. left controller: Q=trigger, WASD=joystick dirs, E=grip; right: U=trigger, IJKL, O=grip, Space=A).",
+        "EXPERIMENTAL: Send a keyboard event via gRPC sendKey. On the PICO emulator, keys map to XR controller buttons per ~/.pico/avd/<AVD>.avd/controller_settings.ini (e.g. left controller: Q=trigger, WASD=joystick dirs, E=grip; right: U=trigger, IJKL, O=grip, Space=A). picoCommand sends a PICO toolbar command in sendKey's `key` field instead: " +
+        Object.entries(PICO_COMMANDS).map(([k, v]) => `${k} (${v})`).join("; ") +
+        ". Needs the windowed emulator (headless stubs these).",
       inputSchema: {
-        key: z.string().describe("Key string, e.g. 'q', 'w', ' ' — sent as a press+release"),
+        key: z.string().optional().describe("Key string, e.g. 'q', 'w', ' ' — sent as a press+release"),
+        picoCommand: z.enum(Object.keys(PICO_COMMANDS) as [PicoCommand, ...PicoCommand[]]).optional().describe("PICO toolbar command, sent as sendKey {key}; overrides `key`."),
         eventType: z.enum(["keypress", "keydown", "keyup"]).default("keypress"),
         toolsVersion: versionParam,
       },
     },
-    async ({ key, eventType, toolsVersion }) => {
+    async ({ key, picoCommand, eventType, toolsVersion }) => {
+      if (!picoCommand && key === undefined) return fail("Provide key or picoCommand");
       const c = getClient(toolsVersion);
       if ("error" in c) return fail(c.error);
       try {
+        if (picoCommand) {
+          await unary(c.client, "sendKey", { eventType: "keypress", key: picoCommand }, c.metadata);
+          return ok(`sendKey ok: PICO command ${picoCommand} — ${PICO_COMMANDS[picoCommand]}. LOOK at a fresh capture to confirm the effect.`);
+        }
         await unary(c.client, "sendKey", { eventType, text: key }, c.metadata);
         return ok(`sendKey ok: ${eventType} '${key}'`);
       } catch (e: any) {

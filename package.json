@@ -64,6 +64,7 @@
     "test:vcamreader-native": "node scripts/run-gate.mjs test:vcamreader-native",
     "test:briefroute": "node scripts/run-gate.mjs test:briefroute",
     "test:emulator-restart": "node scripts/run-gate.mjs test:emulator-restart",
+    "test:testserver": "node scripts/run-gate.mjs test:testserver",
     "test:modelmeasure": "node scripts/run-gate.mjs test:modelmeasure",
     "test:docsmeta": "node scripts/run-gate.mjs test:docsmeta",
     "test:picocli": "node scripts/run-gate.mjs test:picocli",

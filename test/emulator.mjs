@@ -21,6 +21,7 @@ function runBootFixture(t, {
   deviceAppears = true,
   bootTimeoutSec = 10,
   staleDiscovery = false,
+  headless = true,
 } = {}) {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "pico-emulator-boot-test-"));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -53,7 +54,7 @@ fi
 printf 'unexpected fake adb argv: %s\\n' "$*" >&2
 exit 98`);
   executable(emulatorBin, `
-printf '%s\\n%s\\n%s\\n' "\${ANDROID_AVD_HOME:-}" "\${ANDROID_HOME:-}" "\${ANDROID_SDK_ROOT:-}" > "$PICO_TEST_ENV_LOG"
+printf '%s\\n%s\\n%s\\n%s\\n%s\\n' "\${ANDROID_AVD_HOME:-}" "\${ANDROID_HOME:-}" "\${ANDROID_SDK_ROOT:-}" "\${ANDROID_EMU_ENABLE_CRASH_REPORTING-unset}" "$*" > "$PICO_TEST_ENV_LOG"
 if [[ -n "$PICO_TEST_LAUNCHER_SIGNAL" ]]; then kill "-$PICO_TEST_LAUNCHER_SIGNAL" "$$"; fi
 if [[ "$PICO_TEST_LAUNCHER_EXIT" != "0" ]]; then exit "$PICO_TEST_LAUNCHER_EXIT"; fi
 mkdir -p "$PICO_TEST_DISCOVERY_DIR"
@@ -67,7 +68,7 @@ exit 0`);
     registerEmulatorTools({ registerTool(name, _metadata, handler) { handlers[name] = handler; } });
     const result = await handlers.emulator_boot({
       avd: "PICO_6",
-      headless: true,
+      headless: ${JSON.stringify(headless)},
       wipeData: false,
       snapshot: undefined,
       toolsVersion: "6.0",
@@ -82,30 +83,33 @@ exit 0`);
       },
     }));
   `;
+  const childProcessEnv = {
+    ...process.env,
+    HOME: home,
+    PICO_HOME: toolsRoot,
+    PATH: `${fakeBin}:/usr/bin:/bin`,
+    // Name the fixture's own adb EXPLICITLY. Putting fakeBin first on PATH is not enough: this
+    // child inherits process.env, and src/adb.ts fails closed on an explicit $PICO_ADB — so an
+    // operator (or a battery run) with PICO_ADB set in their environment made every boot case
+    // die on the inherited value instead of using the fake beside it. Declaring it here makes the
+    // fixture's hermeticity a property of the fixture rather than of PATH order and of the
+    // absence of a host variable.
+    PICO_ADB: fakeAdb,
+    ANDROID_HOME: "/poisoned/server/sdk",
+    ANDROID_SDK_ROOT: "/poisoned/server/sdk",
+    PICO_TEST_DEVICE_MARKER: marker,
+    PICO_TEST_DISCOVERY_DIR: discoveryDir,
+    PICO_TEST_DEVICE_APPEARS: deviceAppears ? "1" : "0",
+    PICO_TEST_LAUNCHER_EXIT: String(launcherExit),
+    PICO_TEST_LAUNCHER_SIGNAL: launcherSignal ?? "",
+    PICO_TEST_ENV_LOG: envLog,
+  };
+  // The crash-reporting default is under test: an operator's own value must not leak in.
+  delete childProcessEnv.ANDROID_EMU_ENABLE_CRASH_REPORTING;
   const result = spawnSync(process.execPath, ["--input-type=module", "--eval", program], {
     encoding: "utf8",
     timeout: 15_000,
-    env: {
-      ...process.env,
-      HOME: home,
-      PICO_HOME: toolsRoot,
-      PATH: `${fakeBin}:/usr/bin:/bin`,
-      // Name the fixture's own adb EXPLICITLY. Putting fakeBin first on PATH is not enough: this
-      // child inherits process.env, and src/adb.ts fails closed on an explicit $PICO_ADB — so an
-      // operator (or a battery run) with PICO_ADB set in their environment made every boot case
-      // die on the inherited value instead of using the fake beside it. Declaring it here makes the
-      // fixture's hermeticity a property of the fixture rather than of PATH order and of the
-      // absence of a host variable.
-      PICO_ADB: fakeAdb,
-      ANDROID_HOME: "/poisoned/server/sdk",
-      ANDROID_SDK_ROOT: "/poisoned/server/sdk",
-      PICO_TEST_DEVICE_MARKER: marker,
-      PICO_TEST_DISCOVERY_DIR: discoveryDir,
-      PICO_TEST_DEVICE_APPEARS: deviceAppears ? "1" : "0",
-      PICO_TEST_LAUNCHER_EXIT: String(launcherExit),
-      PICO_TEST_LAUNCHER_SIGNAL: launcherSignal ?? "",
-      PICO_TEST_ENV_LOG: envLog,
-    },
+    env: childProcessEnv,
   });
   assert.equal(result.error, undefined, result.error?.message);
   assert.equal(result.signal, null, `boot fixture timed out: ${result.stderr}`);
@@ -142,10 +146,26 @@ test("emulator child env derives Android roots from the selected payload without
       ANDROID_AVD_HOME: "/fixture/home/.pico/avd",
       ANDROID_HOME: expectedSdkRoot,
       ANDROID_SDK_ROOT: expectedSdkRoot,
+      ANDROID_EMU_ENABLE_CRASH_REPORTING: "0",
     });
   }
 
   assert.deepEqual(inheritedEnv, before);
+});
+
+test("emulator child env keeps an operator's explicit crash-reporting choice", () => {
+  for (const [value, expected] of [["", "0"], ["  ", "0"]]) {
+    const childEnv = emulator.buildEmulatorChildEnv("/Library/PICO/sdk/6.2/emulator/emulator", "/fixture/home/.pico/avd", { ANDROID_EMU_ENABLE_CRASH_REPORTING: value });
+    assert.equal(childEnv.ANDROID_EMU_ENABLE_CRASH_REPORTING, expected, "a blank value counts as unset, as in restart-emulator.sh");
+  }
+  for (const value of ["1", "0"]) {
+    const childEnv = emulator.buildEmulatorChildEnv(
+      "/Library/PICO/sdk/6.2/emulator/emulator",
+      "/fixture/home/.pico/avd",
+      { ANDROID_EMU_ENABLE_CRASH_REPORTING: value },
+    );
+    assert.equal(childEnv.ANDROID_EMU_ENABLE_CRASH_REPORTING, value);
+  }
 });
 
 test("discovery records expose the qemu PID and adb serial while malformed records fail closed", (t) => {
@@ -224,11 +244,22 @@ test("a zero-exit launcher hands off to the discovered qemu process without leak
   assert.equal(payload.pid, 93013);
   assert.equal(payload.qemuPid, 93013);
   assert.equal(typeof payload.launcherPid, "number");
-  assert.deepEqual(fixture.childEnv, [fixture.expectedAvdHome, fixture.expectedSdkRoot, fixture.expectedSdkRoot]);
+  assert.deepEqual(fixture.childEnv.slice(0, 4), [fixture.expectedAvdHome, fixture.expectedSdkRoot, fixture.expectedSdkRoot, "0"]);
+  assert.match(fixture.childEnv[4], /(^| )-no-window( |$)/);
   assert.deepEqual(fixture.output.serverEnv, {
     ANDROID_HOME: "/poisoned/server/sdk",
     ANDROID_SDK_ROOT: "/poisoned/server/sdk",
   });
+});
+
+test("emulator_boot defaults to the windowed engine because PICO routes gRPC XR input through the Qt window", (t) => {
+  const registrations = new Map();
+  emulator.registerEmulatorTools({ registerTool(name, metadata, handler) { registrations.set(name, { metadata, handler }); } });
+  assert.equal(registrations.get("emulator_boot")?.metadata.inputSchema.headless.parse(undefined), false);
+  const fixture = runBootFixture(t, { headless: false });
+  assert.equal(fixture.output.result.isError, undefined);
+  assert.doesNotMatch(fixture.childEnv[4], /-no-window/);
+  assert.match(fixture.childEnv[4], /-grpc-use-token/);
 });
 
 test("a replaced stale discovery pathname is recognized as the new qemu record", (t) => {
@@ -256,4 +287,85 @@ test("a signaled launcher remains an immediate boot failure", (t) => {
   const fixture = runBootFixture(t, { launcherSignal: "TERM", deviceAppears: false });
   assert.equal(fixture.output.result.isError, true);
   assert.match(fixture.output.result.content[0].text, /exited early \(signal SIGTERM\)/);
+});
+
+// ── PICO pointer lane over gRPC (runtime-checked on emulator 6.2.1, 2026-12-05) ─────────────────
+// sendMouse `buttons` is a PICO opcode routed into the emulator window. These pin the encoding the
+// live experiments used: right 7/8/9 turned the camera, 1/3 pinched, and every gesture ended on a
+// hover so the latest-wins input mailbox flushes the final state.
+
+test("pointer drags use the PICO opcode triplet, pace every step and end on a hover", async () => {
+  const { dragSteps, POINTER_STEP_MS, HOVER_OPCODE } = await import("../dist/emulatorpointer.js");
+  const steps = dragSteps("right", { x: 300, y: 405 }, 200, 0);
+  assert.deepEqual(steps[0], { x: 300, y: 405, buttons: 7, delayMs: POINTER_STEP_MS });
+  assert.ok(steps.slice(1, -2).every((s) => s.buttons === 8 && s.delayMs === POINTER_STEP_MS));
+  assert.ok(steps.slice(1, -2).every((s, i, a) => i === 0 || s.x - a[i - 1].x <= 20), "moves are at most 20 px apart");
+  assert.deepEqual(steps.at(-2), { x: 500, y: 405, buttons: 9, delayMs: POINTER_STEP_MS });
+  assert.deepEqual(steps.at(-1), { x: 500, y: 405, buttons: HOVER_OPCODE, delayMs: 0 });
+  assert.deepEqual(dragSteps("middle", { x: 0, y: 0 }, 0, -60).map((s) => s.buttons), [4, 5, 5, 5, 6, 0]);
+  assert.deepEqual(dragSteps("left", { x: 0, y: 0 }, 5, 0).map((s) => s.buttons), [1, 2, 3, 0]);
+  assert.throws(() => dragSteps("right", { x: Number.NaN, y: 0 }, 1, 0), /finite/);
+});
+
+test("a pinch hovers, presses, holds, releases and hovers again", async () => {
+  const { tapSteps } = await import("../dist/emulatorpointer.js");
+  assert.deepEqual(tapSteps({ x: 322, y: 331 }), [
+    { x: 322, y: 331, buttons: 0, delayMs: 40 },
+    { x: 322, y: 331, buttons: 1, delayMs: 80 },
+    { x: 322, y: 331, buttons: 3, delayMs: 40 },
+    { x: 322, y: 331, buttons: 0, delayMs: 0 },
+  ]);
+  assert.throws(() => tapSteps({ x: 1, y: 1 }, 5), /holdMs/);
+});
+
+test("guest pixels map to window-content points by width ratio (the measured 811 pt / 2160 px window)", async () => {
+  const { guestToWindow } = await import("../dist/emulatorpointer.js");
+  // The Settings icon at guest (857, 881) was pinched at window (322, 331) in the live run.
+  assert.deepEqual(guestToWindow({ x: 857, y: 881 }, 811, 2160), { x: 322, y: 331 });
+  assert.throws(() => guestToWindow({ x: 1, y: 1 }, 0, 2160), /positive/);
+});
+
+test("pointer steps are sent in order on display 0 with their pacing", async () => {
+  const { sendPointerSteps, tapSteps } = await import("../dist/emulatorpointer.js");
+  const sent = [], slept = [];
+  const n = await sendPointerSteps(async (req) => { sent.push(req); }, tapSteps({ x: 10, y: 20 }, 60), async (ms) => { slept.push(ms); });
+  assert.equal(n, 4);
+  assert.deepEqual(sent.map((r) => r.buttons), [0, 1, 3, 0]);
+  assert.ok(sent.every((r) => r.display === 0 && r.x === 10 && r.y === 20));
+  assert.deepEqual(slept, [40, 60, 40]);
+});
+
+test("emulator_look defaults to the gRPC lane and refuses a tap without a point", async () => {
+  const { registerEmulatorLookTools } = await import("../dist/emulatorlook.js");
+  const tools = new Map();
+  registerEmulatorLookTools({ registerTool(name, metadata, handler) { tools.set(name, { metadata, handler }); } });
+  const look = tools.get("emulator_look");
+  assert.equal(look.metadata.inputSchema.lane.parse(undefined), "grpc");
+  assert.equal(look.metadata.inputSchema.gesture.parse(undefined), "drag");
+  assert.equal(look.metadata.inputSchema.reset.parse(undefined), false);
+  const noPoint = await look.handler({ dx: 0, lane: "grpc", gesture: "tap", holdMs: 80, reset: false });
+  assert.equal(noPoint.isError, true);
+  assert.match(noPoint.content[0].text, /at=\{x,y\}/);
+  const cgTap = await look.handler({ dx: 0, lane: "cgevent", gesture: "tap", at: { x: 1, y: 1 }, holdMs: 80, reset: false });
+  assert.equal(cgTap.isError, true);
+  assert.match(cgTap.content[0].text, /lane:'grpc'/);
+  const tsNoPoint = await look.handler({ dx: 0, lane: "testserver", gesture: "tap", holdMs: 250, reset: false });
+  assert.equal(tsNoPoint.isError, true);
+  assert.match(tsNoPoint.content[0].text, /at=\{x,y\}/);
+  const tsResetTap = await look.handler({ dx: 0, lane: "testserver", gesture: "tap", at: { x: 100, y: 200 }, holdMs: 250, reset: true });
+  assert.equal(tsResetTap.isError, true);
+  assert.match(tsResetTap.content[0].text, /pre-reset pose/);
+  const resetTap = await look.handler({ dx: 0, lane: "grpc", gesture: "tap", at: { x: 1, y: 1 }, holdMs: 80, reset: true });
+  assert.equal(resetTap.isError, true);
+  assert.match(resetTap.content[0].text, /pre-reset pose/);
+  const leftDrag = await look.handler({ dx: 50, lane: "grpc", gesture: "drag", button: "left", holdMs: 80, reset: false });
+  assert.equal(leftDrag.isError, true);
+  assert.match(leftDrag.content[0].text, /pinch/);
+});
+
+test("xr_send_key sends PICO commands in the key field, not text", async () => {
+  const src = fs.readFileSync(new URL("../src/grpc.ts", import.meta.url), "utf8");
+  assert.match(src, /sendKey", \{ eventType: "keypress", key: picoCommand \}/);
+  const { PICO_COMMANDS } = await import("../dist/emulatorpointer.js");
+  assert.deepEqual(Object.keys(PICO_COMMANDS), ["PicoResetCamera", "PicoChangeToRightController", "PicoChangeToLeftController"]);
 });

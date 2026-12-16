@@ -81,7 +81,7 @@ const CEILINGS: Record<string, string> = {
   C0_emulator: "Fully verifiable on the emulator now (renders in a forward capture / broadcast-drivable).",
   C1: "REAL-world scene understanding / hand-tracking need hardware. RETRACTION (2026-07-29, measured): the emulator DOES supply SIMULATED planes with semantics (FLOOR/TABLE/CHAIR/DOOR/WINDOW…; FLOOR at y=0.40) on an OPEN Stage after polling (~7 retries on a cold boot) — 'Full Space' in older notes meant Stage-not-WindowContainer, which Mixed stageStyle 1 also satisfies (mrtable gets 40+ planes) — so plane-based placement verifies on the emulator; only real-room surfaces, mesh data, and hand-tracking remain Swan.",
   C2: "Camera decoupled — verifiable only with a forward-FOV pose; content outside it can't be captured.",
-  C3: "No controller/gaze pointer on the emulator — broadcast-emulate now, real controller/pinch is Swan-only.",
+  C3: "No controller/gaze POSE on the emulator; on 6.2.1 a gaze-pinch / controller trigger is drivable over gRPC (emulator_look gesture:'tap'; panels checked, 3D entities unverified) — broadcast-emulate otherwise; controller_ray/grab motion is Swan-only.",
   C4_headset_only: "Stage-vs-window dichotomy — in-front Compose panels etc. are Swan-only.",
   PARTNER_STATED_stageStyle3: "Full Space stageStyle-3 immersive apps hit a known Guardian-boundary issue on hardware — PARTNER-STATED (per Matt/PICO, fix in progress), NOT measured by us. Scoped strictly to stageStyle '3' immersion: it does NOT taint the open-Stage plane/seating lane, which Mixed (stageStyle 1, the MR default) satisfies. Style 3 stays a first-class explicit opt-in until re-verified on hardware.",
 };

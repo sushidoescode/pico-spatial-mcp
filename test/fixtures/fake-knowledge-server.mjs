@@ -67,7 +67,14 @@ if (process.env.FAKE_KNOWLEDGE_DECLARED_SHAPE === "cli-degraded-stub") {
       setTimeout(() => process.exit(0), delayedCloseMs);
     });
   }
-  setInterval(() => {}, 1_000);
+  const keepAlive = setInterval(() => {}, 1_000);
+  const maxHangMs = Number(process.env.FAKE_KNOWLEDGE_MAX_HANG_MS ?? 60_000);
+  if (Number.isFinite(maxHangMs) && maxHangMs > 0) {
+    setTimeout(() => {
+      clearInterval(keepAlive);
+      process.exit(0);
+    }, maxHangMs).unref();
+  }
 } else {
   let workspace = "default";
   const server = new McpServer({ name: "fake-spatial-knowledge", version: "0.0.0" });

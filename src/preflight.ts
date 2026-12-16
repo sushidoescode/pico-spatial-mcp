@@ -496,8 +496,8 @@ export function runPreflightChecks(io: PreflightIO): CheckResult[] {
 
   // 5. accessibility — macOS gives no reliable read-only query for another process's AX grant.
   push({ name: "accessibility", status: "unknown",
-    detail: "macOS Accessibility for the controlling process cannot be verified read-only; without it, emulator_look free-cam drags are SILENTLY dropped.",
-    fix: "System Settings → Privacy & Security → Accessibility → enable your terminal/IDE. To confirm it works: take two captures around an emulator_look sweep and md5-compare them — identical files mean the drag was dropped." });
+    detail: "macOS Accessibility for the controlling process cannot be verified read-only; without it, CGEvent free-cam drags (emulator_look lane:'cgevent', capture_orbit, capture_multiview) are SILENTLY dropped; emulator_look's default gRPC lane does not need it.",
+    fix: "System Settings → Privacy & Security → Accessibility → enable your terminal/IDE. To confirm it works: take two captures around an emulator_look lane:'cgevent' sweep and md5-compare them — identical files mean the drag was dropped." });
 
   // 6. calibration freshness (the dies-on-cold-restart gotcha)
   const calPath = path.join(io.home, ".pico-mcp", "camera-calibration.json");

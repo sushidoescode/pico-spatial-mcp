@@ -531,13 +531,54 @@ export function registerDoorTools(server: McpServer, dependencies?: DoorToolDepe
 
   forwardDoor(
     "pico_look",
-    "DOOR 4 — Capture the emulator's current display through the device shell and return the image path. Pass serial for an explicit target; historical calls without serial retain emulator-5554. New interaction sessions always require an explicit emulator and use their bound capture route. ROUTE: `screencap` composites the display the shell presents, not what an XR runtime submits to the headset — for an immersive layer it can read black while the app renders correctly, and can read black when nothing is drawn, so black is inconclusive about the route rather than a rendering verdict; the bytes are structurally inspected before they are saved. READ the image; that look is what turns a claim into vision_verified (record it with pico_record). NO pose control exists on this path: deterministic = the fixed forward screencap; the multi-angle alternatives are Accessibility-gated GUI drags whose free-cam drifts — so bring content into the forward FOV instead of moving the camera. OCCLUSION: a docked HUD/menu panel can cover the scene; when the app's generated wiring routes the panel DEBUG_CMDs, drive 'panel:hide' before a scene capture and 'panel:show' after (adb shell am broadcast -a <pkg>.DEBUG_CMD --es cmd panel:hide). Apps without that route ignore the broadcast — confirm with the capture itself, never by assumption.",
-    { serial: z.string().optional().describe("Explicit adb serial; omitted preserves historical emulator-5554 calls.") },
-    async ({ serial }) => {
-      // raw lane: the capture tool's own result (path/sha JSON, or its fail() text as isError) is
-      // forwarded verbatim — a screencap failure is never rewrapped as {status:'ok', detail}.
+    "DOOR 4 — Capture the emulator's current display through the device shell and return the image path (or with optional aim/tap/reset args, aim/tap via emulator_look first). Pass serial for an explicit target; historical calls without serial retain emulator-5554. New interaction sessions always require an explicit emulator and use their bound capture route. ROUTE: `screencap` composites the display the shell presents, not what an XR runtime submits to the headset — for an immersive layer it can read black while the app renders correctly, and can read black when nothing is drawn, so black is inconclusive about the route rather than a rendering verdict; the bytes are structurally inspected before they are saved. READ the image; that look is what turns a claim into vision_verified (record it with pico_record). Multi-angle views or guest taps can pass dx/dy/button/lane/gesture/at/holdMs/reset (lane:'grpc' for camera orbit & PicoResetCamera; lane:'testserver' on 6.3.1 for inject_guest_tap / inject_guest_drag). OCCLUSION: a docked HUD/menu panel can cover the scene; when the app's generated wiring routes the panel DEBUG_CMDs, drive 'panel:hide' before a scene capture and 'panel:show' after.",
+    {
+      serial: z.string().optional().describe("Explicit adb serial; omitted preserves historical emulator-5554 calls."),
+      dx: z.number().optional().describe("Optional horizontal camera drag pixels (forwarded to emulator_look)."),
+      dy: z.number().optional().describe("Optional vertical camera drag pixels."),
+      button: z.enum(["right", "middle", "left"]).optional().describe("Optional drag button (default right)."),
+      steps: z.number().int().positive().optional().describe("Optional drag interpolation steps."),
+      lane: z.enum(["grpc", "testserver", "cgevent"]).optional().describe("Optional look/tap lane (grpc camera orbit, testserver 6.3.1 guest tap/drag, cgevent)."),
+      gesture: z.enum(["drag", "tap"]).optional().describe("Optional gesture (drag or tap)."),
+      at: z.object({ x: z.number(), y: z.number() }).optional().describe("Optional tap point (guest pixels or normalized [0,1] on testserver)."),
+      holdMs: z.number().int().min(20).max(2000).optional().describe("Optional tap hold duration ms."),
+      reset: z.boolean().optional().describe("Optional PicoResetCamera before look."),
+      capture: z.boolean().optional().describe("Optional capture toggle when driving emulator_look (default true)."),
+      windowScale: z.number().positive().optional().describe("Optional window width / guest width override."),
+    },
+    async ({ serial, dx, dy, button, steps, lane, gesture, at, holdMs, reset, capture, windowScale }) => {
+      // raw lane: the capture / look tool's own result (image/path/sha JSON, or its fail() text as isError)
+      // is forwarded verbatim — a failure is never rewrapped as {status:'ok', detail}.
       const callRaw = await doorCallRaw();
-      return callRaw("capture_canonical", serial ? { serial } : {});
+      const hasLookArgs =
+        dx !== undefined ||
+        dy !== undefined ||
+        button !== undefined ||
+        steps !== undefined ||
+        lane !== undefined ||
+        gesture !== undefined ||
+        at !== undefined ||
+        holdMs !== undefined ||
+        reset !== undefined ||
+        capture !== undefined ||
+        windowScale !== undefined;
+      if (!hasLookArgs) {
+        return callRaw("capture_canonical", serial ? { serial } : {});
+      }
+      return callRaw("emulator_look", {
+        ...(serial !== undefined ? { serial } : {}),
+        ...(dx !== undefined ? { dx } : {}),
+        ...(dy !== undefined ? { dy } : {}),
+        ...(button !== undefined ? { button } : {}),
+        ...(steps !== undefined ? { steps } : {}),
+        ...(lane !== undefined ? { lane } : {}),
+        ...(gesture !== undefined ? { gesture } : {}),
+        ...(at !== undefined ? { at } : {}),
+        ...(holdMs !== undefined ? { holdMs } : {}),
+        ...(reset !== undefined ? { reset } : {}),
+        ...(capture !== undefined ? { capture } : {}),
+        ...(windowScale !== undefined ? { windowScale } : {}),
+      });
     },
   );
 
@@ -780,9 +821,13 @@ export function registerDoorTools(server: McpServer, dependencies?: DoorToolDepe
 
   door(
     "pico_emulator",
-    "DOOR 14 — Emulator lifecycle without leaving the doors surface. {action:'status'} reports adb/boot/gRPC state; {action:'boot'} boots the PICO OS6 emulator headless and waits for Android (fails honestly if one is already online); {action:'restart'} returns the documented COLD-restart command instead of running it — the cold restart kills the qemu process by PID and relaunches with explicit -sysdir/-kernel (adb reboot is insufficient for a wedged ContainerManager), which touches the host process table, so a human runs it.",
-    { action: z.enum(["status", "boot", "restart"]).describe("status = report state; boot = boot + wait for Android; restart = get the exact cold-restart command (NOT executed).") },
-    async ({ action }) => {
+    "DOOR 14 — Emulator lifecycle, synthetic hands (6.3.1), and Marble custom environments without leaving the doors surface. {action:'status'} reports adb/boot/gRPC state; {action:'boot'} boots the PICO OS6 emulator with its window (keep it uncovered for timing-sensitive runs; the emulator throttles a covered window) and waits for Android (fails honestly if one is already online); {action:'restart'} returns the documented COLD-restart command instead of running it; {action:'hand', handArgs:{...}} forwards to emulator_hands (Test Server 26-joint synthetic hands, gaze, guest tap/drag, HandScript replay, explicit release); {action:'environment', envArgs:{...}} forwards to emulator_custom_environment (World Labs Marble panorama download/generation -> set_scene custom -> restore).",
+    {
+      action: z.enum(["status", "boot", "restart", "hand", "environment"]).describe("status = report state; boot = boot + wait; restart = cold-restart command (NOT executed); hand = drive emulator_hands via handArgs; environment = manage custom Marble skybox via envArgs."),
+      handArgs: z.record(z.unknown()).optional().describe("Arguments forwarded to emulator_hands when action='hand' (defaults to {action:'status'})."),
+      envArgs: z.record(z.unknown()).optional().describe("Arguments forwarded to emulator_custom_environment when action='environment' (defaults to {action:'status'})."),
+    },
+    async ({ action, handArgs, envArgs }) => {
       if (action === "restart") {
         const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
         const script = path.resolve(here, "..", "scripts", "restart-emulator.sh");
@@ -794,6 +839,14 @@ export function registerDoorTools(server: McpServer, dependencies?: DoorToolDepe
         };
       }
       const call = await doorCall();
+      if (action === "hand") {
+        const out = await call("emulator_hands", handArgs ?? { action: "status" });
+        return typeof out === "object" && out !== null ? out : { status: "ok", detail: out };
+      }
+      if (action === "environment") {
+        const out = await call("emulator_custom_environment", envArgs ?? { action: "status" });
+        return typeof out === "object" && out !== null ? out : { status: "ok", detail: out };
+      }
       const out = await call(action === "boot" ? "emulator_boot" : "emulator_status", {});
       return typeof out === "object" && out !== null ? out : { status: "ok", detail: out };
     },

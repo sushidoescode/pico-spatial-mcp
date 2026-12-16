@@ -21,6 +21,11 @@ export function buildEmulatorChildEnv(
     ANDROID_AVD_HOME: avdHome,
     ANDROID_HOME: androidSdkRoot,
     ANDROID_SDK_ROOT: androidSdkRoot,
+    // The emulator inherits this whole environment. With crash reporting on, a qemu crash hands
+    // crashpad a minidump plus the qemu log for upload. The emulator honours this variable (its
+    // launcher logs "Using crash reporting configuration from environment variable"), so default
+    // it off; an operator who wants crash reports sent sets it explicitly and that value wins.
+    ANDROID_EMU_ENABLE_CRASH_REPORTING: inheritedEnv.ANDROID_EMU_ENABLE_CRASH_REPORTING?.trim() || "0",
   };
 }
 
@@ -105,10 +110,13 @@ export function registerEmulatorTools(server: McpServer) {
     "emulator_boot",
     {
       description:
-        "Boot the PICO OS6 emulator (QEMU). Spawns it detached, waits for Android to finish booting, and returns the adb serial plus gRPC discovery info. Headless by default.",
+        "Boot the PICO OS6 emulator (QEMU). Spawns it detached, waits for Android to finish booting, and returns the adb serial plus gRPC discovery info. Boots WITH the Qt window by default: PICO routes gRPC sendKey/sendMouse (free-cam walk, look, Pico* toolbar commands) through that window (runtime-checked on 6.2.1), and the source's headless window agent stubs those calls. A covered window can be throttled by the emulator (it lowers the display vsync about a minute after occlusion), so keep it uncovered for timing-sensitive runs. Crash-report upload is off unless ANDROID_EMU_ENABLE_CRASH_REPORTING is set.",
       inputSchema: {
         avd: z.string().optional().describe("AVD name (default: the sole AVD in ~/.pico/avd)"),
-        headless: z.boolean().default(true).describe("Run with -no-window (no Qt GUI)"),
+        headless: z
+          .boolean()
+          .default(false)
+          .describe("Run with -no-window (no Qt GUI). Per the PICO source, gRPC XR input (sendKey walk, sendMouse look/pinch) is stubbed headless; use only for boot/install checks."),
         wipeData: z.boolean().default(false),
         snapshot: z.string().optional().describe("Boot from a named snapshot"),
         toolsVersion: z.string().optional().describe("Toolchain version (default: newest with an emulator payload)"),
@@ -226,7 +234,7 @@ export function registerEmulatorTools(server: McpServer) {
     "emulator_console",
     {
       description:
-        "Send an Android emulator console command via 'adb emu' (auth token handled by adb). Examples: 'sensor set acceleration 0:9.8:0', 'rotate', 'screenrecord start /sdcard/rec.webm', 'avd snapshot list'.",
+        "Send an Android emulator console command via 'adb emu' (auth token handled by adb). Examples: 'sensor set acceleration 0:9.8:0', 'rotate', 'screenrecord start --time-limit 10 /abs/host/path/rec.mp4' (records the composited view host-side; the path is on the HOST and must end in .mp4), 'avd snapshot list'.",
       inputSchema: {
         command: z.string().describe("Console command line, e.g. 'sensor status'"),
         serial: z.string().optional(),

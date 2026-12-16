@@ -199,6 +199,7 @@ export const GATES = Object.freeze({
   "test:vcamreader-native": { host: "macos", scope: "native-contract", commands: [["sh", "scripts/test-cmio-camera-reader.sh"]] },
   "test:briefroute": { host: "linux", scope: "fixture", commands: [["node", "test/briefroute.mjs"]] },
   "test:emulator-restart": { host: "linux", scope: "fixture", commands: [["node", "--test", "test/emulator.mjs", "test/restart-emulator.mjs", "test/observation.mjs", "test/navigation.mjs", "test/runtimecontinuity.mjs", "test/navigationtarget.mjs", "test/worldlocomotion.mjs"]] },
+  "test:testserver": { host: "linux", scope: "fixture", commands: [["node", "--test", "test/testserver.mjs", "test/customenv.mjs"]] },
   "test:modelmeasure": { host: "linux", scope: "fixture", commands: [["node", "test/modelmeasure.mjs"]] },
   "test:docsmeta": { host: "linux", scope: "fixture", commands: [["node", "test/docsmeta.mjs"], ["node", "--test", "test/public-docs.mjs"]] },
   "test:picocli": { host: "linux", scope: "fixture", commands: [["node", "test/picocli.mjs"], ["node", "--test", "test/picocli-autoinstall.mjs", "test/picocli-sweep.mjs", "test/picocli-childenv.mjs"], ["node", "--test", "test/cliobservations.mjs", "test/picocli-agent-contracts.mjs"]] },

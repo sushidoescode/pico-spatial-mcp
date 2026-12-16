@@ -130,6 +130,8 @@ jobs:
         run: npm run test:tarball
       - name: Emulator restart argv + lifecycle (fully faked; no device access)
         run: npm run test:emulator-restart
+      - name: Emulator Test Server protocol + Marble custom environment (hermetic fixtures)
+        run: npm run test:testserver
       - name: Live copilot (bridge-line protocol + scene diff)
         run: npm run test:copilot
       - name: Ledger fixtures (over-claims structurally impossible)
